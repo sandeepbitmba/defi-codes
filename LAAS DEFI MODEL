@@ -1,0 +1,584 @@
+# ============================================================
+# COMPLETE LAAS FRAMEWORK IMPLEMENTATION
+# FOR BTC, ETH, AND NIFTY 50
+#
+# Includes:
+# 1. Data Acquisition
+# 2. Log Return Computation
+# 3. Rolling Kurtosis Analysis
+# 4. Distribution Fitting
+#    - Normal Distribution
+#    - Student's t Distribution
+#    - Burr Distribution (BTC & ETH only)
+# 5. Value-at-Risk (VaR) Estimation
+# 6. Kolmogorov-Smirnov Goodness-of-Fit Tests
+# 7. Visualization
+# 8. CSV Export
+#
+# Author: Sandeep Bhattacharjee
+# ============================================================
+
+# ------------------------------------------------------------
+# 1. IMPORT LIBRARIES
+# ------------------------------------------------------------
+
+import numpy as np
+import pandas as pd
+import yfinance as yf
+import matplotlib.pyplot as plt
+import os
+
+from scipy.stats import norm, t, burr12
+from scipy.stats import kurtosis
+from scipy.stats import kstest
+
+# ------------------------------------------------------------
+# 2. CREATE RESULTS DIRECTORY
+# ------------------------------------------------------------
+
+results_dir = "results"
+os.makedirs(results_dir, exist_ok=True)
+
+print(f"Results directory created at: {results_dir}")
+
+# ------------------------------------------------------------
+# 3. ASSET CONFIGURATION
+# ------------------------------------------------------------
+
+assets = {
+    'BTC': 'BTC-USD',
+    'ETH': 'ETH-USD',
+    'NIFTY50': '^NSEI'
+}
+
+start_date = '2015-01-01'
+end_date = '2024-12-31'
+
+# ------------------------------------------------------------
+# 4. DATA DOWNLOAD FUNCTION
+# ------------------------------------------------------------
+
+def download_data(ticker, start_date, end_date):
+
+    """
+    Downloads historical market data.
+    """
+
+    data = yf.download(
+        ticker,
+        start=start_date,
+        end=end_date
+    )
+
+    return data['Close']
+
+# ------------------------------------------------------------
+# 5. LOG RETURN FUNCTION
+# ------------------------------------------------------------
+
+def compute_returns(price_series):
+
+    """
+    Computes logarithmic daily returns.
+    """
+
+    returns = np.log(
+        price_series / price_series.shift(1)
+    )
+
+    return returns.dropna()
+
+# ------------------------------------------------------------
+# 6. ROLLING KURTOSIS FUNCTION
+# ------------------------------------------------------------
+
+def compute_rolling_kurtosis(returns, window=100):
+
+    """
+    Computes rolling Fisher kurtosis.
+    """
+
+    rolling_kurt = returns.rolling(window).apply(
+        lambda x: kurtosis(x, fisher=True),
+        raw=True
+    )
+
+    return rolling_kurt
+
+# ------------------------------------------------------------
+# 7. DISTRIBUTION FITTING FUNCTION
+# ------------------------------------------------------------
+
+def fit_distributions(returns, include_burr=False):
+
+    """
+    Fits probability distributions.
+    """
+
+    fitted = {}
+
+    # Normal Distribution
+    fitted['normal'] = norm.fit(returns)
+
+    # Student's t Distribution
+    fitted['t'] = t.fit(returns)
+
+    # Burr Distribution (BTC & ETH only)
+    if include_burr:
+        fitted['burr'] = burr12.fit(returns)
+
+    return fitted
+
+# ------------------------------------------------------------
+# 8. VALUE-AT-RISK FUNCTION
+# ------------------------------------------------------------
+
+def compute_var(returns, distribution='t'):
+
+    """
+    Computes 5% VaR.
+    """
+
+    alpha = 0.05
+
+    # Normal Distribution
+    if distribution == 'normal':
+
+        mu, sigma = norm.fit(returns)
+
+        var = norm.ppf(
+            alpha,
+            mu,
+            sigma
+        )
+
+    # Student's t Distribution
+    elif distribution == 't':
+
+        df, loc, scale = t.fit(returns)
+
+        var = t.ppf(
+            alpha,
+            df,
+            loc,
+            scale
+        )
+
+    # Burr Distribution
+    elif distribution == 'burr':
+
+        c, d, loc, scale = burr12.fit(returns)
+
+        var = burr12.ppf(
+            alpha,
+            c,
+            d,
+            loc,
+            scale
+        )
+
+    return var
+
+# ------------------------------------------------------------
+# 9. KOLMOGOROV-SMIRNOV TEST FUNCTION
+# ------------------------------------------------------------
+
+def perform_ks_test(returns, fitted_params):
+
+    """
+    Performs KS goodness-of-fit tests.
+    """
+
+    results = {}
+
+    # Normal Distribution
+    ks_norm, p_norm = kstest(
+        returns,
+        'norm',
+        args=fitted_params['normal']
+    )
+
+    results['Normal'] = (ks_norm, p_norm)
+
+    # Student's t Distribution
+    ks_t, p_t = kstest(
+        returns,
+        't',
+        args=fitted_params['t']
+    )
+
+    results['Student_t'] = (ks_t, p_t)
+
+    # Burr Distribution
+    if 'burr' in fitted_params:
+
+        ks_burr, p_burr = kstest(
+            returns,
+            lambda x: burr12.cdf(
+                x,
+                *fitted_params['burr']
+            )
+        )
+
+        results['Burr'] = (ks_burr, p_burr)
+
+    return results
+
+# ------------------------------------------------------------
+# 10. MAIN EXECUTION LOOP
+# ------------------------------------------------------------
+
+for asset_name, ticker in assets.items():
+
+    print("\n================================================")
+    print(f"PROCESSING {asset_name}")
+    print("================================================")
+
+    # --------------------------------------------------------
+    # DOWNLOAD DATA
+    # --------------------------------------------------------
+
+    prices = download_data(
+        ticker,
+        start_date,
+        end_date
+    )
+
+    # Save price data
+    prices.to_csv(
+        os.path.join(
+            results_dir,
+            f"{asset_name}_prices.csv"
+        )
+    )
+
+    print(f"{asset_name} data downloaded successfully.")
+
+    # --------------------------------------------------------
+    # COMPUTE RETURNS
+    # --------------------------------------------------------
+
+    returns = compute_returns(prices)
+
+    print(f"{asset_name} return series generated.")
+
+    # --------------------------------------------------------
+    # DESCRIPTIVE STATISTICS
+    # --------------------------------------------------------
+
+    descriptive_stats = returns.describe()
+
+    print("\nDescriptive Statistics:")
+    print(descriptive_stats)
+
+    descriptive_stats.to_csv(
+        os.path.join(
+            results_dir,
+            f"{asset_name}_descriptive_statistics.csv"
+        )
+    )
+
+    # --------------------------------------------------------
+    # ROLLING KURTOSIS
+    # --------------------------------------------------------
+
+    rolling_kurtosis = compute_rolling_kurtosis(
+        returns,
+        window=100
+    )
+
+    rolling_kurtosis.to_csv(
+        os.path.join(
+            results_dir,
+            f"{asset_name}_rolling_kurtosis.csv"
+        )
+    )
+
+    print(f"{asset_name} rolling kurtosis computed.")
+
+    # --------------------------------------------------------
+    # FIT DISTRIBUTIONS
+# --------------------------------------------------------
+
+    include_burr = asset_name in ['BTC', 'ETH']
+
+    params = fit_distributions(
+        returns,
+        include_burr=include_burr
+    )
+
+    print(f"{asset_name} distribution fitting completed.")
+
+    # --------------------------------------------------------
+    # COMPUTE VaR
+    # --------------------------------------------------------
+
+    normal_var = compute_var(
+        returns,
+        distribution='normal'
+    )
+
+    t_var = compute_var(
+        returns,
+        distribution='t'
+    )
+
+    # VaR table
+    var_table = pd.DataFrame({
+        'Distribution': ['Normal', "Student's t"],
+        'VaR (5%)': [normal_var, t_var]
+    })
+
+    # Add Burr VaR for BTC and ETH
+    if include_burr:
+
+        burr_var = compute_var(
+            returns,
+            distribution='burr'
+        )
+
+        var_table.loc[len(var_table)] = [
+            'Burr',
+            burr_var
+        ]
+
+    print("\nValue-at-Risk Results:")
+    print(var_table)
+
+    # Save VaR results
+    var_table.to_csv(
+        os.path.join(
+            results_dir,
+            f"{asset_name}_VaR_results.csv"
+        ),
+        index=False
+    )
+
+    # --------------------------------------------------------
+    # KS TESTS
+    # --------------------------------------------------------
+
+    ks_results = perform_ks_test(
+        returns,
+        params
+    )
+
+    print("\nKolmogorov-Smirnov Test Results:")
+
+    for dist_name, result in ks_results.items():
+
+        print(f"\n{dist_name}")
+        # Access the scalar value from the NumPy array for ks_stat and p_value
+        print(f"KS Statistic : {result[0].item():.4f}")
+        print(f"P-Value      : {result[1].item():.4f}")
+
+    # --------------------------------------------------------
+    # DISTRIBUTION FIT PLOT
+    # --------------------------------------------------------
+
+    x = np.linspace(
+        returns.min(),
+        returns.max(),
+        1000
+    )
+
+    plt.figure(figsize=(12, 6))
+
+    # Histogram
+    plt.hist(
+        returns,
+        bins=100,
+        density=True,
+        alpha=0.5,
+        label='Empirical Returns'
+    )
+
+    # Normal Fit
+    plt.plot(
+        x,
+        norm.pdf(
+            x,
+            *params['normal']
+        ),
+        'k--',
+        linewidth=2,
+        label='Normal Fit'
+    )
+
+    # Student's t Fit
+    plt.plot(
+        x,
+        t.pdf(
+            x,
+            *params['t']
+        ),
+        'r-',
+        linewidth=2,
+        label=f"Student's t Fit"
+    )
+
+    # Burr Fit (BTC & ETH only)
+    if include_burr:
+
+        plt.plot(
+            x,
+            burr12.pdf(
+                x,
+                *params['burr']
+            ),
+            'g:',
+            linewidth=2,
+            label='Burr Fit'
+        )
+
+    plt.title(
+        f'{asset_name} Returns:\nDistribution Comparison'
+    )
+
+    plt.xlabel('Daily Log Return')
+    plt.ylabel('Density')
+
+    plt.legend()
+    plt.grid(True)
+
+    # Save Figure
+    plt.savefig(
+        os.path.join(
+            results_dir,
+            f"{asset_name}_distribution_fit.png"
+        ),
+        dpi=300,
+        bbox_inches='tight'
+    )
+
+    plt.show()
+
+    # --------------------------------------------------------
+    # ROLLING KURTOSIS PLOT
+    # --------------------------------------------------------
+
+    plt.figure(figsize=(14, 5))
+
+    plt.plot(
+        rolling_kurtosis.index,
+        rolling_kurtosis,
+        color='blue',
+        linewidth=1.5
+    )
+
+    plt.axhline(
+        0,
+        color='red',
+        linestyle='--',
+        label='Normal Distribution Threshold'
+    )
+
+    plt.title(
+        f'Rolling Fisher Kurtosis - {asset_name}'
+    )
+
+    plt.xlabel('Date')
+    plt.ylabel('Fisher Kurtosis')
+
+    plt.legend()
+    plt.grid(True)
+
+    # Save Plot
+    plt.savefig(
+        os.path.join(
+            results_dir,
+            f"{asset_name}_rolling_kurtosis_plot.png"
+        ),
+        dpi=300,
+        bbox_inches='tight'
+    )
+
+    plt.show()
+
+    # --------------------------------------------------------
+    # VaR COMPARISON PLOT
+    # --------------------------------------------------------
+
+    plt.figure(figsize=(12, 6))
+
+    plt.hist(
+        returns,
+        bins=100,
+        density=True,
+        alpha=0.5,
+        label='Empirical Returns'
+    )
+
+    # Normal VaR
+    plt.axvline(
+        normal_var,
+        color='black',
+        linestyle='--',
+        linewidth=2,
+        label=f'Normal VaR = {normal_var:.4f}'
+    )
+
+    # Student's t VaR
+    plt.axvline(
+        t_var,
+        color='red',
+        linestyle='-',
+        linewidth=2,
+        label=f"Student's t VaR = {t_var:.4f}"
+    )
+
+    # Burr VaR
+    if include_burr:
+
+        plt.axvline(
+            burr_var,
+            color='green',
+            linestyle=':',
+            linewidth=2,
+            label=f'Burr VaR = {burr_var:.4f}'
+        )
+
+    plt.title(
+        f'{asset_name} Value-at-Risk Comparison'
+    )
+
+    plt.xlabel('Daily Log Return')
+    plt.ylabel('Density')
+
+    plt.legend()
+    plt.grid(True)
+
+    # Save Plot
+    plt.savefig(
+        os.path.join(
+            results_dir,
+            f"{asset_name}_VaR_comparison_plot.png"
+        ),
+        dpi=300,
+        bbox_inches='tight'
+    )
+
+    plt.show()
+
+# ------------------------------------------------------------
+# 11. FINAL MESSAGE
+# ------------------------------------------------------------
+
+print("\n================================================")
+print(" COMPLETE LAAS FRAMEWORK EXECUTION FINISHED ")
+print("================================================")
+
+print("\nGenerated Outputs:")
+print("1. Historical Price CSV Files")
+print("2. Descriptive Statistics CSV Files")
+print("3. Rolling Kurtosis CSV Files")
+print("4. VaR Result CSV Files")
+print("5. Distribution Fit Figures")
+print("6. Rolling Kurtosis Figures")
+print("7. VaR Comparison Figures")
+
+print(f"\nAll files saved in: {results_dir}")
+
+# ============================================================
+# END OF COMPLETE LAAS FRAMEWORK
+# ============================================================
